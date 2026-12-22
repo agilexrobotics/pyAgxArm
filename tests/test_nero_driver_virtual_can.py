@@ -1,5 +1,6 @@
 import warnings
 
+import can
 import pytest
 
 from pyAgxArm import AgxArmFactory, ArmModel, NeroFW, create_agx_arm_config
@@ -135,6 +136,62 @@ def test_nero_read_apis_with_virtual_feedback():
         assert ds is not None
         assert isinstance(es, bool)
         assert isinstance(es_all, list) and len(es_all) == 7
+        arm.disconnect()
+    finally:
+        device.stop()
+
+
+@pytest.mark.parametrize("fw", [NeroFW.DEFAULT, NeroFW.V111])
+@pytest.mark.parametrize("move", ["move_p", "move_l"])
+def test_nero_cartesian_move_keeps_caller_pose(fw, move):
+    """同一位姿列表重复下发时，帧内容应一致，且列表不被修改。"""
+    channel = new_virtual_channel("ci_nero_pose")
+    device = NeroCanSlave(channel=channel)
+    device.start()
+    try:
+        arm = _make_nero_arm(fw, channel)
+        arm.connect()
+        pose = [-0.4, 0.0, 0.4, 0.5, 0.3, 0.2]
+
+        def sent(arbitration_id):
+            return hex_payloads(
+                f for f in device.host_frames if f.arbitration_id == arbitration_id
+            )
+
+        for _ in range(2):
+            getattr(arm, move)(pose)
+
+        assert wait_until(lambda: len(sent(0x154)) >= 2)
+        assert pose == [-0.4, 0.0, 0.4, 0.5, 0.3, 0.2]
+        for arbitration_id in (0x152, 0x153, 0x154):
+            first, second = sent(arbitration_id)
+            assert first == second
+        arm.disconnect()
+    finally:
+        device.stop()
+
+
+@pytest.mark.parametrize("fw, sign", [(NeroFW.DEFAULT, -1), (NeroFW.V111, 1)])
+def test_nero_motor_current_sign_is_stable_between_reads(fw, sign):
+    """同一反馈帧被多次读取时，电流符号应保持不变。"""
+    channel = new_virtual_channel("ci_nero_current")
+    device = NeroCanSlave(channel=channel)
+    device.start()
+    try:
+        arm = _make_nero_arm(fw, channel)
+        arm.connect()
+        # 0x251: velocity = 0, current = 1500 mA, position = 0
+        device._send_and_record(
+            can.Message(
+                is_extended_id=False,
+                arbitration_id=0x251,
+                data=bytes.fromhex("000005dc00000000"),
+            )
+        )
+        assert wait_until(lambda: arm.get_motor_states(1) is not None)
+
+        currents = [arm.get_motor_states(1).msg.current for _ in range(4)]
+        assert currents == pytest.approx([sign * 1.5] * 4)
         arm.disconnect()
     finally:
         device.stop()
