@@ -29,6 +29,17 @@ _LOAD_CLASS_CASES = [
 ]
 
 
+@pytest.mark.parametrize("robot", [ArmModel.PIPER, ArmModel.NERO])
+def test_joint_names_are_independent_between_configs(robot):
+    first = create_agx_arm_config(robot=robot, interface="virtual")
+    second = create_agx_arm_config(robot=robot, interface="virtual")
+    expected = second["joint_names"].copy()
+
+    first["joint_names"][0] = "custom_joint"
+    assert second["joint_names"] == expected
+    assert create_agx_arm_config(robot=robot, interface="virtual")["joint_names"] == expected
+
+
 @pytest.mark.parametrize("robot,fw,expected_module", _LOAD_CLASS_CASES)
 def test_load_class_routes_to_expected_driver_module(robot, fw, expected_module):
     channel = new_virtual_channel("ci_factory")
