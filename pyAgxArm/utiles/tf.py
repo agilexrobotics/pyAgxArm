@@ -276,6 +276,13 @@ def quat_to_euler(q: list, epsilon_deg: float = 0.01) -> Tuple[float, float, flo
     cosy_cosp = 1.0 - 2.0 * (yy + zz)
     yaw = math.atan2(siny_cosp, cosy_cosp)
 
+    # At pitch lock the separate roll and yaw pairs both approach (0, 0).
+    # Keep the observable rotation in roll, as in quat_convert_euler's XYZ path.
+    if math.hypot(siny_cosp, cosy_cosp) <= _EPS:
+        roll = math.atan2(2.0 * (w * x - y * z), 1.0 - 2.0 * (xx + zz))
+        pitch = math.copysign(math.pi / 2, sinp)
+        yaw = 0.0
+
     pitch_limit = math.pi / 2 - epsilon
     pitch = _clamp_scalar(pitch, -pitch_limit, pitch_limit)
 
