@@ -48,10 +48,9 @@ class FPSManager:
                 self.last_time[name] = current_time
 
     def get_fps(self, name):
-        """ 获取 1 秒内的 FPS 计算结果 """
-        multiple = 1 / self.__interval
+        """ 获取最近一个采样周期的 FPS 计算结果 """
         with self.lock:
-            return self.fps_results.get(name, 0.0) * multiple
+            return self.fps_results.get(name, 0.0)
 
     def get_real_time_fps(self, name, window=1.0):
         """ 计算过去 window 秒的实时 FPS """
@@ -92,11 +91,16 @@ class FPSManager:
 
     def _calculate_fps(self):
         """ 定期计算 FPS """
+        previous = None
         while not self.stop_event.is_set():
             with self.lock:
-                for name in self.fps_data:
-                    self.fps_results[name] = self.fps_data[name] - self.prev_data[name]
-                    self.prev_data[name] = self.fps_data[name]
+                now = time.perf_counter()
+                elapsed = now - previous if previous is not None else 0.0
+                for name, count in self.fps_data.items():
+                    delta = count - self.prev_data[name]
+                    self.fps_results[name] = delta / elapsed if elapsed > 0 else 0.0
+                    self.prev_data[name] = count
+                previous = now
             self.stop_event.wait(self.__interval)  # 用 wait() 代替 sleep()，更易控制
 
 # def camera_simulation(fps_counter, name, interval, stop_after=None):
