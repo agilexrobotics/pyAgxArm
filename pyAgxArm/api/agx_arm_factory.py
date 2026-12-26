@@ -109,7 +109,7 @@ def create_agx_arm_config(
         if field in kwargs:
             config[field] = kwargs[field]
     # ---------- joint name ----------
-    config["joint_names"] = ROBOT_JOINT_NAME.get(robot)
+    config["joint_names"] = copy.copy(ROBOT_JOINT_NAME.get(robot))
     # ---------- joint torque k ----------
     config["joint_torque_k"] = ROBOT_JOINT_TORQUE_K.get(
         robot, ROBOT_JOINT_TORQUE_K["piper"]
