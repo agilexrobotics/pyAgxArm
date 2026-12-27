@@ -54,6 +54,8 @@ class Validator:
 
         for i, lim in enumerate(limits):
             Validator.validate_list(lim, 2, f"limits[{i}]")
+            Validator.validate_numeric(lim[0], f"limits[{i}][0]")
+            Validator.validate_numeric(lim[1], f"limits[{i}][1]")
             Validator.validate_min_max(lim[0], lim[1])
 
     @staticmethod
