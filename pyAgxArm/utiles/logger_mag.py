@@ -131,61 +131,40 @@ class LoggerManager:
             if stream_handler:
                 stream_handler.setLevel(instance.get("level"))
 
-            # 文件 handler 逻辑处理
-            skip = False
-            if log_to_file:
-                os.makedirs(os.path.dirname(instance["log_file_path"]), exist_ok=True)
-                if log_file_name is not None:
-                    instance["log_file_name"] = log_file_name
-                if log_file_path is not None:
-                    instance["log_file_path"] = log_file_path
-                if file_mode is not None:
-                    instance["file_mode"] = file_mode
+            if not log_to_file:
+                return
 
-                # 如果已有文件 handler
-                if file_handler:
-                    # 若不强制更新，检测不支持动态更新的参数是否被修改
-                    if not force_update:
-                        # 修改记录的log等级
-                        file_handler.setLevel(instance.get("level"))
-                        if (instance["file_mode"] != file_mode_instance):
-                            adapter.warning(f"Attempt to update FileHandler with non-dynamic fields (file_mode). "
-                                            f"Because force_update=False. Will Skipping (file_mode) update...")
-                            skip = True
-                        if (instance["log_file_path"] != file_handler.baseFilename):
-                            adapter.warning(f"Attempt to update FileHandler with non-dynamic fields (log_file_path). "
-                                            f"Because force_update=False. Will Skipping (log_file_path) update...")
-                            skip = True
-                        if skip:
-                            return
-                    else:
-                        if (instance["file_mode"] != file_mode_instance or instance["log_file_path"] != file_handler.baseFilename):
-                            adapter.debug(f"You are force-updating file handler")
-                            # 强制更新，删除旧 handler，重建
-                            if(instance["file_mode"] == 'w'):
-                                adapter.warning(f"You are force-updating file handler with mode='w'"
-                                                f"This will overwrite the existing log file.")
-                            logger.removeHandler(file_handler)
-                            file_handler = logging.FileHandler(instance["log_file_path"], encoding='utf-8', mode=instance["file_mode"])
-                            file_handler.setLevel(instance.get("level"))
-                            formatter = logging.Formatter(
-                                '[%(asctime)s] [%(levelname)s] [%(global_area)s] [%(local_area)s] %(message)s',
-                                datefmt='%Y-%m-%d %H:%M:%S'
-                            )
-                            file_handler.setFormatter(formatter)
-                            logger.addHandler(file_handler)
-                            instance['file_handler'] = file_handler
-                else:
-                    # 没有旧 handler，直接添加
-                    file_handler = logging.FileHandler(instance["log_file_path"], encoding='utf-8', mode=instance["file_mode"])
-                    file_handler.setLevel(instance.get("level"))
-                    formatter = logging.Formatter(
-                        '[%(asctime)s] [%(levelname)s] [%(global_area)s] [%(local_area)s] %(message)s',
-                        datefmt='%Y-%m-%d %H:%M:%S'
-                    )
-                    file_handler.setFormatter(formatter)
-                    logger.addHandler(file_handler)
-                    instance['file_handler'] = file_handler
+            path = instance["log_file_path"] if log_file_path is None else log_file_path
+            mode = file_mode_instance if file_mode is None else file_mode
+            if file_handler:
+                file_handler.setLevel(instance["level"])
+                # FileHandler stores an absolute path even for a relative filename.
+                target = file_handler.baseFilename if log_file_path is None else os.path.abspath(path)
+                same_path = os.path.normcase(target) == os.path.normcase(file_handler.baseFilename)
+                if same_path and mode == file_mode_instance:
+                    return
+                if not force_update:
+                    adapter.warning("Changing log_file_path or file_mode requires force_update=True.")
+                    return
+                if mode == 'w':
+                    adapter.warning("Replacing the file handler in write mode will overwrite the destination.")
+            else:
+                target = os.path.abspath(path)
+
+            # Open the replacement before detaching the active handler.
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            replacement = logging.FileHandler(target, encoding='utf-8', mode=mode)
+            replacement.setLevel(instance["level"])
+            replacement.setFormatter(stream_handler.formatter)
+            if file_handler:
+                logger.removeHandler(file_handler)
+                file_handler.close()
+            logger.addHandler(replacement)
+            instance["file_handler"] = replacement
+            instance["log_file_path"] = path
+            instance["file_mode"] = mode
+            if log_file_name is not None:
+                instance["log_file_name"] = log_file_name
 
     # @classmethod
     # def get_logger(cls, global_area='global_area'):
