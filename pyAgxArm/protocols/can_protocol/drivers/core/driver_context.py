@@ -21,7 +21,6 @@ class DriverContext:
         self._parser_packet_fun_list = []
         self._data_monitor_fun_list = []
         self._read_stop_event = threading.Event()
-        self._monitor_stop_event = threading.Event()
 
         self._read_th = None
         self._monitor_th = None
@@ -129,26 +128,30 @@ class DriverContext:
     def register_data_monitor_fun(self, cb):
         self._data_monitor_fun_list.append(cb)
 
-    def _run_data_monitor_funs(self):
+    def _run_data_monitor_funs(self, stop: threading.Event):
         for cb in self._data_monitor_fun_list:
+            if stop.is_set():
+                return
             cb()
 
     def start_th(self):
         if not self.comm:
             raise NotImplementedError("comm is None!! Please init comm")
 
-        self._read_stop_event.clear()
-        self._monitor_stop_event.clear()
+        # A timed-out join can leave a receiver or monitor in a callback.
+        # Never clear its stop signal when starting another connection.
+        stop = threading.Event()
+        self._read_stop_event = stop
         if hasattr(self.comm, "last_error"):
             self.comm.last_error = None
 
         self._read_th = threading.Thread(
-            target=self._read_loop, daemon=True
+            target=self._read_loop, args=(self.comm, stop), daemon=True
         )
         self._read_th.start()
 
         self._monitor_th = threading.Thread(
-            target=self._monitor_loop, daemon=True
+            target=self._monitor_loop, args=(stop,), daemon=True
         )
         self._monitor_th.start()
 
@@ -162,7 +165,6 @@ class DriverContext:
         """
         # Signal threads to exit
         self._read_stop_event.set()
-        self._monitor_stop_event.set()
 
         # Join threads if they were started
         if self._read_th is not None and self._read_th.is_alive():
@@ -209,19 +211,21 @@ class DriverContext:
             self._tx_last_payload.clear()
             self._tx_last_stamp.clear()
 
-    def _read_loop(self):
-        while not self._read_stop_event.is_set():
+    def _read_loop(self, comm, stop: threading.Event):
+        while not stop.is_set():
             try:
-                self.comm.recv()
-            except Exception as exc:
-                self._read_stop_event.set()
-                self._monitor_stop_event.set()
-                raise exc
+                comm.recv()
+            except Exception:
+                if stop.is_set():
+                    # Closing a bus can wake a pending receive with an error.
+                    return
+                stop.set()
+                raise
 
-    def _monitor_loop(self):
-        while not self._monitor_stop_event.is_set():
-            self._run_data_monitor_funs()
-            time.sleep(0.05)
+    def _monitor_loop(self, stop: threading.Event):
+        while not stop.is_set():
+            self._run_data_monitor_funs(stop)
+            stop.wait(0.05)
 
     # -------------------------
     # Common "request_and_get" helpers

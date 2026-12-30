@@ -1,3 +1,4 @@
+import threading
 import time
 
 import pytest
@@ -94,6 +95,57 @@ def test_piper_only_set_payload_smoke():
         assert acks and acks[-1].data[0] == 0x77
         arm.disconnect()
     finally:
+        device.stop()
+
+
+@pytest.mark.parametrize("late_error", [False, True])
+def test_delayed_workers_cannot_rejoin_after_reconnect(monkeypatch, late_error):
+    channel = new_virtual_channel("ci_piper_reconnect")
+    arm = _make_piper_arm(PiperFW.DEFAULT, channel)
+    device = PiperCanSlave(channel=channel)
+    reading = threading.Event()
+    monitoring = threading.Event()
+    release = threading.Event()
+    ctx = arm._ctx
+    callbacks = []
+
+    def delayed_receive():
+        reading.set()
+        if not release.wait(5):
+            raise TimeoutError("test did not release the reader")
+        if late_error:
+            raise OSError("old bus closed")
+
+    def monitor():
+        if not monitoring.is_set():
+            monitoring.set()
+            release.wait(5)
+
+    device.start()
+    try:
+        monkeypatch.setattr(ctx.init_comm(), "recv", delayed_receive)
+        ctx.register_data_monitor_fun(monitor)
+        ctx.register_data_monitor_fun(lambda: callbacks.append(threading.current_thread()))
+        arm.connect()
+        assert reading.wait(2) and monitoring.wait(2)
+        old_reader, old_monitor = ctx._read_th, ctx._monitor_th
+
+        arm.disconnect(join_timeout=0)
+        arm.connect()
+        release.set()
+        old_reader.join(1)
+        old_monitor.join(1)
+        assert not old_reader.is_alive()
+        assert not old_monitor.is_alive()
+        assert ctx._read_th.is_alive() and ctx._monitor_th.is_alive()
+        assert wait_until(lambda: ctx._monitor_th in callbacks)
+        assert old_monitor not in callbacks
+
+        arm.set_speed_percent(100)
+        assert wait_until(lambda: arm.get_joint_angles() is not None)
+    finally:
+        release.set()
+        arm.disconnect()
         device.stop()
 
 
