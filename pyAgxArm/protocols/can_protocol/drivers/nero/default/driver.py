@@ -105,6 +105,8 @@ class Driver(ArmDriverAbstract):
         # TODO: remove this after the bug is fixed
         # corrected in version 1.10
         if len(pose) == 6:
+            # Correct a copy, the list belongs to the caller
+            pose = copy.copy(pose)
             pose[3] *= -1
             pose[4] *= -1
             pose[5] = pose[5] % (2 * PI) - PI
@@ -535,6 +537,8 @@ class Driver(ArmDriverAbstract):
             MessageAbstract[ArmMsgFeedbackHighSpd]
         ] = getattr(self._parser, f"motor_state_{joint_index}", None)
         if motor_state is not None:
+            # Correct a copy, the parser caches this message
+            motor_state = copy.deepcopy(motor_state)
             motor_state.hz = self._ctx.fps.get_fps(motor_state.msg_type)
             # TODO: remove this after the bug is fixed
             # corrected in version 1.20
