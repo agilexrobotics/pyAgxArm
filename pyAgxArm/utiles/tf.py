@@ -208,6 +208,47 @@ def euler_convert_quat(roll: float, pitch: float, yaw: float) -> Tuple[float, fl
     return out[0], out[1], out[2], out[3]
 
 
+def interpolate_pose6(start: List[float], end: List[float], fraction: float) -> List[float]:
+    """Interpolate between two recorded poses in the same coordinate frame.
+
+    For a timestamp between two samples, use (t - t0) / (t1 - t0) as the
+    fraction. XYZ uses the input distance units. Roll, pitch and yaw are in
+    radians. Orientation follows the shortest arc, so a yaw from 179 to
+    -179 degrees passes through 180 degrees.
+
+    Endpoints are copied exactly. Interior Euler angles may wrap even when
+    the rotation is continuous. This is an offline pose estimate only.
+    """
+    if not 0.0 <= fraction <= 1.0:
+        raise ValueError("fraction must be in [0, 1]")
+    for pose in (start, end):
+        if len(pose) != 6 or not all(math.isfinite(value) for value in pose):
+            raise ValueError("Each pose must contain six finite values")
+    if fraction == 0.0:
+        return list(start)
+    if fraction == 1.0:
+        return list(end)
+
+    q0 = euler_convert_quat(*start[3:])
+    q1 = euler_convert_quat(*end[3:])
+    dot = sum(a * b for a, b in zip(q0, q1))
+    if dot < 0.0:
+        # q and -q represent the same rotation. Use the nearer endpoint.
+        q1 = tuple(-v for v in q1)
+        dot = -dot
+
+    left, right = 1.0 - fraction, fraction
+    position = [left * start[i] + right * end[i] for i in range(3)]
+    if dot < 1.0 - _EPS:
+        angle = math.acos(dot)
+        scale = math.sin(angle)
+        left = math.sin(left * angle) / scale
+        right = math.sin(right * angle) / scale
+    # Near coincidence use linear weights. quat_convert_euler normalizes.
+    rotation = [left * a + right * b for a, b in zip(q0, q1)]
+    return position + list(quat_convert_euler(*rotation))
+
+
 def _wrap_angle_pi(angle: float) -> float:
     """Map angle to (-π, π] (replaces per-call nested while loops)."""
     return math.atan2(math.sin(angle), math.cos(angle))
