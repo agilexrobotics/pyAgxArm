@@ -134,6 +134,26 @@ while True:
     time.sleep(0.005)
 ```
 
+#### Offline end-frame velocity
+
+For a recorded joint sample, multiply the geometric Jacobian by the joint
+rates to obtain the velocity at the origin of the last MDH frame. The six
+components are expressed in the base frame. This calculation uses no CAN
+connection.
+
+```python
+from pyAgxArm.utiles.mdh_kinematics import get_mdh, jacobian_from_mdh
+
+mdh = get_mdh("piper")
+q = [0.0] * len(mdh)  # radians
+dq = [0.1] * len(mdh)  # radians per second
+jac = jacobian_from_mdh(mdh, q)
+vx, vy, vz, wx, wy, wz = [sum(a * b for a, b in zip(row, dq)) for row in jac]
+```
+
+Linear velocity is in m/s. Angular velocity is in rad/s along the base axes
+and generally differs from the time derivatives of roll, pitch and yaw.
+
 ### Notes
 
 - Activate CAN first and configure the correct bitrate before reading or controlling the arm.
@@ -284,6 +304,24 @@ while True:
         print(ja.hz, ja.timestamp)
     time.sleep(0.005)
 ```
+
+### 离线计算末端速度
+
+用几何雅可比矩阵乘以记录的关节角速度向量，可得到最后一个 MDH 坐标系原点处的速度。
+各分量均在基坐标系下表达，计算无需连接 CAN 设备。
+
+```python
+from pyAgxArm.utiles.mdh_kinematics import get_mdh, jacobian_from_mdh
+
+mdh = get_mdh("piper")
+q = [0.0] * len(mdh)  # 关节角，单位 rad
+dq = [0.1] * len(mdh)  # 关节角速度，单位 rad/s
+jac = jacobian_from_mdh(mdh, q)
+vx, vy, vz, wx, wy, wz = [sum(a * b for a, b in zip(row, dq)) for row in jac]
+```
+
+前三项为线速度，单位 m/s。后三项为角速度沿基坐标轴的分量，单位 rad/s，
+通常与滚转角、俯仰角和偏航角对时间的导数不同。
 
 ## 注意事项
 

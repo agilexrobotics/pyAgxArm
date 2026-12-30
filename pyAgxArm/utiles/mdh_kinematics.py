@@ -12,7 +12,7 @@ Internal FK uses **row-major 16-float** matrices (one list per 4×4) to avoid
 nested lists and cut allocations in the chain multiply.
 """
 import math
-from typing import List, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from ..api.constants import ROBOT_MDH_PRESET
 from .tf import T16_to_pose6, matmul16_to
@@ -58,11 +58,11 @@ def get_mdh(robot: str) -> Tuple[MDH, ...]:
     return tuple(tuple(link) for link in ROBOT_MDH_PRESET[robot])
 
 
-def fk_from_mdh(
-    mdh: List[MDH],
-    joint_radians: List[float],
+def _chain_transform(
+    mdh: Sequence[MDH],
+    joint_radians: Sequence[float],
+    frames: Optional[List[List[float]]] = None,
 ) -> List[float]:
-    """FK"""
     n = len(mdh)
     if len(joint_radians) != n:
         raise ValueError(
@@ -79,5 +79,43 @@ def fk_from_mdh(
         _link_mdh_write_16(link, d_i, a_i, alpha, theta)
         matmul16_to(t_tmp, t_acc, link)
         t_acc, t_tmp = t_tmp, t_acc
+        if frames is not None:
+            frames.append(t_acc.copy())
 
-    return T16_to_pose6(t_acc)
+    return t_acc
+
+
+def fk_from_mdh(
+    mdh: Sequence[MDH],
+    joint_radians: Sequence[float],
+) -> List[float]:
+    """Return the end pose as [x, y, z, roll, pitch, yaw]."""
+    return T16_to_pose6(_chain_transform(mdh, joint_radians))
+
+
+def jacobian_from_mdh(
+    mdh: Sequence[MDH],
+    joint_radians: Sequence[float],
+) -> List[List[float]]:
+    """Return the 6 x N geometric Jacobian at the last MDH frame's origin.
+
+    Multiplying by joint rates in rad/s gives base-frame linear velocity
+    (m/s) followed by angular velocity (rad/s). The angular components
+    generally differ from the time derivatives of roll, pitch and yaw.
+    """
+    frames: List[List[float]] = []
+    tip = _chain_transform(mdh, joint_radians, frames)
+    jac = [[0.0] * len(frames) for _ in range(6)]
+
+    for i, frame in enumerate(frames):
+        # In modified DH the joint rotates around the current frame's z
+        # axis. Its origin is on this axis even with a nonzero d offset.
+        x, y, z = frame[2], frame[6], frame[10]
+        dx = tip[3] - frame[3]
+        dy = tip[7] - frame[7]
+        dz = tip[11] - frame[11]
+        jac[0][i] = y * dz - z * dy
+        jac[1][i] = z * dx - x * dz
+        jac[2][i] = x * dy - y * dx
+        jac[3][i], jac[4][i], jac[5][i] = x, y, z
+    return jac

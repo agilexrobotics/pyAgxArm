@@ -3,9 +3,9 @@ import math
 
 import pytest
 
-from pyAgxArm import AgxArmFactory, ArmModel, PiperFW, NeroFW, create_agx_arm_config
-from pyAgxArm.utiles.mdh_kinematics import fk_from_mdh, get_mdh
-
+from pyAgxArm import AgxArmFactory, ArmModel, NeroFW, PiperFW, create_agx_arm_config
+from pyAgxArm.utiles.mdh_kinematics import fk_from_mdh, get_mdh, jacobian_from_mdh
+from pyAgxArm.utiles.tf import rpy_to_rot
 from tests.conftest import new_virtual_channel
 
 
@@ -60,3 +60,39 @@ def test_get_mdh_fk_from_mdh_piper_zero_configuration():
 def test_get_mdh_unknown_robot_raises():
     with pytest.raises(KeyError):
         get_mdh("not_a_robot")
+
+
+def test_planar_jacobian_includes_link_offsets():
+    # The first joint rotates the two-metre offset of the second link.
+    mdh = [(0.0, 0.0, 0.0, math.pi / 2), (0.0, 2.0, 0.0, 0.0)]
+    jac = jacobian_from_mdh(mdh, [0.0, 0.3])
+    assert [row[0] for row in jac] == pytest.approx([-2, 0, 0, 0, 0, 1])
+    assert [row[1] for row in jac] == pytest.approx([0, 0, 0, 0, 0, 1])
+    with pytest.raises(ValueError, match="joint_radians length"):
+        jacobian_from_mdh(mdh, [0.0])
+
+
+@pytest.mark.parametrize("robot", ["piper", "piper_h", "piper_l", "piper_x", "nero"])
+def test_geometric_jacobian_matches_fk_differences(robot):
+    mdh = get_mdh(robot)
+    q = [0.1 * (i + 1) for i in range(len(mdh))]
+    jac = jacobian_from_mdh(mdh, q)
+    assert len(jac) == 6
+    assert all(len(row) == len(q) for row in jac)
+    h = 1e-6
+    for j in range(len(q)):
+        left, right = q.copy(), q.copy()
+        left[j] -= h
+        right[j] += h
+        lo = fk_from_mdh(mdh, left)
+        hi = fk_from_mdh(mdh, right)
+        linear = [(hi[i] - lo[i]) / (2 * h) for i in range(3)]
+
+        # R(q+h) R(q-h)^T measures the change in the base frame. Taking
+        # differences of the returned Euler angles would give RPY rates.
+        a, b = rpy_to_rot(*hi[3:]), rpy_to_rot(*lo[3:])
+        angular = [
+            sum(a[i][k] * b[r][k] - a[r][k] * b[i][k] for k in range(3)) / (4 * h)
+            for i, r in ((2, 1), (0, 2), (1, 0))
+        ]
+        assert [row[j] for row in jac] == pytest.approx(linear + angular, abs=1e-8)
